@@ -1,0 +1,152 @@
+# Synthetic label records for udicheck. All data is fake.
+# GS1 GTINs use the restricted range 0200000000xxxx; HIBCC LIC A999; ICCBBA FIN A9999.
+# Some records have planted errors on purpose. See tests/cli.rs for the expected rule IDs.
+
+# 001: clean GS1
+[label DEMO-LBL-001]
+udi_hri = (01)02000000000015(17)281130(10)DEMO-LOT-1001(21)DEMO-SN-0001
+udi_aidc = ]d201020000000000151728113010DEMO-LOT-1001<GS>21DEMO-SN-0001
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-1001
+printed_serial = DEMO-SN-0001
+
+# 002: wrong GTIN check digit (UDI004)
+[label DEMO-LBL-002]
+udi_hri = (01)02000000000023(17)281130(10)DEMO-LOT-1002(21)DEMO-SN-0002
+udi_aidc = ]d201020000000000231728113010DEMO-LOT-1002<GS>21DEMO-SN-0002
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-1002
+printed_serial = DEMO-SN-0002
+
+# 003: expiry 270230 is not a real date (UDI005)
+[label DEMO-LBL-003]
+udi_hri = (01)02000000000039(17)270230(10)DEMO-LOT-1003(21)DEMO-SN-0003
+udi_aidc = ]d201020000000000391727023010DEMO-LOT-1003<GS>21DEMO-SN-0003
+printed_expiry = 2027-02-28
+printed_lot = DEMO-LOT-1003
+printed_serial = DEMO-SN-0003
+
+# 004: lot of 21 characters (UDI006)
+[label DEMO-LBL-004]
+udi_hri = (01)02000000000046(17)281130(10)DEMO-LOT-ABCDEFGH-004(21)DEMO-SN-0004
+udi_aidc = ]d201020000000000461728113010DEMO-LOT-ABCDEFGH-004<GS>21DEMO-SN-0004
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-ABCDEFGH-004
+printed_serial = DEMO-SN-0004
+
+# 005: lot with a character outside set 82 (UDI006)
+[label DEMO-LBL-005]
+udi_hri = (01)02000000000053(17)281130(10)DEMO-LOT#1005(21)DEMO-SN-0005
+udi_aidc = ]d201020000000000531728113010DEMO-LOT#1005<GS>21DEMO-SN-0005
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT#1005
+printed_serial = DEMO-SN-0005
+
+# 006: printed expiry not in YYYY-MM-DD form (LBL001)
+[label DEMO-LBL-006]
+udi_hri = (01)02000000000060(17)281130(10)DEMO-LOT-1006(21)DEMO-SN-0006
+udi_aidc = ]d201020000000000601728113010DEMO-LOT-1006<GS>21DEMO-SN-0006
+printed_expiry = 11/30/2028
+printed_lot = DEMO-LOT-1006
+printed_serial = DEMO-SN-0006
+
+# 007: payload has no GS after the lot (UDI008)
+[label DEMO-LBL-007]
+udi_hri = (01)02000000000077(17)281130(10)DEMO-LOT-1007(21)DEMO-SN-0007
+udi_aidc = ]d201020000000000771728113010DEMO-LOT-100721DEMO-SN-0007
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-1007
+printed_serial = DEMO-SN-0007
+
+# 008: printed lot, but the UDI has no AI 10 (LBL003)
+[label DEMO-LBL-008]
+udi_hri = (01)02000000000084(17)281130(21)DEMO-SN-0008
+udi_aidc = ]d201020000000000841728113021DEMO-SN-0008
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-1008
+printed_serial = DEMO-SN-0008
+
+# 009: <FNC1> in the middle of the payload (UDI010)
+[label DEMO-LBL-009]
+udi_hri = (01)02000000000091(17)281130(10)DEMO-LOT-1009(21)DEMO-SN-0009
+udi_aidc = ]d201020000000000911728113010DEMO-LOT-1009<FNC1>21DEMO-SN-0009
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-1009
+printed_serial = DEMO-SN-0009
+
+# 010: AI 17 before AI 01 (UDI011)
+[label DEMO-LBL-010]
+udi_hri = (17)281130(01)02000000000107(10)DEMO-LOT-1010(21)DEMO-SN-0010
+udi_aidc = ]d217281130010200000000010710DEMO-LOT-1010<GS>21DEMO-SN-0010
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-1010
+printed_serial = DEMO-SN-0010
+
+# 011: expiry day 00 means month only; printed 2028-11-30 (clean)
+[label DEMO-LBL-011]
+udi_hri = (01)02000000000114(17)281100(10)DEMO-LOT-1011(21)DEMO-SN-0011
+udi_aidc = ]d201020000000001141728110010DEMO-LOT-1011<GS>21DEMO-SN-0011
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-1011
+printed_serial = DEMO-SN-0011
+
+# 012: AI 21 twice (UDI012)
+[label DEMO-LBL-012]
+udi_hri = (01)02000000000121(17)281130(10)DEMO-LOT-1012(21)DEMO-SN-0012(21)DEMO-SN-0013
+udi_aidc = ]d201020000000001211728113010DEMO-LOT-1012<GS>21DEMO-SN-0012<GS>21DEMO-SN-0013
+printed_expiry = 2028-11-30
+printed_lot = DEMO-LOT-1012
+printed_serial = DEMO-SN-0012
+
+# 013: clean HIBCC
+[label DEMO-LBL-013]
+agency = hibcc
+udi_hri = +A999DEMO10010/$$3281130DEMOLOT1001/SDEMOSN0001T
+udi_aidc = +A999DEMO10010/$$3281130DEMOLOT1001/SDEMOSN0001T
+printed_expiry = 2028-11-30
+printed_lot = DEMOLOT1001
+printed_serial = DEMOSN0001
+
+# 014: HIBCC with a wrong check character (HIB001)
+[label DEMO-LBL-014]
+agency = hibcc
+udi_hri = +A999DEMO10140/$$3281130DEMOLOT1014/SDEMOSN0014X
+udi_aidc = +A999DEMO10140/$$3281130DEMOLOT1014/SDEMOSN0014X
+printed_expiry = 2028-11-30
+printed_lot = DEMOLOT1014
+printed_serial = DEMOSN0014
+
+# 015: HIBCC $$3 expiry 281130, printed 2028-12-31 (LBL002)
+[label DEMO-LBL-015]
+agency = hibcc
+udi_hri = +A999DEMO10150/$$3281130DEMOLOT1015I
+udi_aidc = +A999DEMO10150/$$3281130DEMOLOT1015I
+printed_expiry = 2028-12-31
+printed_lot = DEMOLOT1015
+
+# 016: clean ICCBBA (spaces between elements in udi_hri are ignored)
+[label DEMO-LBL-016]
+agency = iccbba
+udi_hri = =/A9999DEMO10T0001 =,000001 =>028334 &,1000000DEMOLOT00001
+udi_aidc = =/A9999DEMO10T0001=,000001=>028334&,1000000DEMOLOT00001
+printed_expiry = 2028-11-29
+printed_lot = 000000DEMOLOT00001
+printed_serial = 000001
+
+# 017: ICCBBA lot of 17 characters (ICB001)
+[label DEMO-LBL-017]
+agency = iccbba
+udi_hri = =/A9999DEMO10T0017=,000017=>028334&,100000DEMOLOT00017
+udi_aidc = =/A9999DEMO10T0017=,000017=>028334&,100000DEMOLOT00017
+printed_expiry = 2028-11-29
+printed_lot = 00000DEMOLOT00017
+printed_serial = 000017
+
+# 018: ICCBBA expiry day 367 (UDI005)
+[label DEMO-LBL-018]
+agency = iccbba
+udi_hri = =/A9999DEMO10T0018=,000018=>028367&,1000000DEMOLOT00018
+udi_aidc = =/A9999DEMO10T0018=,000018=>028367&,1000000DEMOLOT00018
+printed_expiry = 2028-12-31
+printed_lot = 000000DEMOLOT00018
+printed_serial = 000018

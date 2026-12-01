@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # GitHub-hosted runners ship with rustup; make sure stable is current.
+      - name: Set up Rust
+        run: rustup update stable && rustup default stable
+      - name: Build
+        run: cargo build --verbose
+      - name: Test
+        run: cargo test --verbose
+      - name: Clippy
+        if: runner.os == 'Linux'
+        run: |
+          rustup component add clippy
+          cargo clippy -- -D warnings
+      - name: Run demo
+        run: cargo run --quiet -- demo
+      # Linux only: write sample outputs (synthetic data) and upload them as the "samples" artifact.
+      - name: Write sample outputs
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p ci-out
+          cargo run --quiet -- demo > ci-out/demo-output.txt
+          cat ci-out/demo-output.txt
+          # The sample file has planted errors on purpose, so exit code 1 is expected.
+          set +e
+          cargo run --quiet -- check --format json --ref-year 2026 --allow-restricted samples/labels.lbl > ci-out/check.json
+          code=$?
+          set -e
+          cat ci-out/check.json
+          test "$code" -eq 1
+      - name: Upload sample outputs
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: samples
+          path: ci-out/

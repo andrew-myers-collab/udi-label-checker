@@ -1,0 +1,12 @@
+[package]
+name = "udi-label-checker"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Check UDI plain text, barcode payload text, and printed label fields (GS1, HIBCC, ICCBBA)"
+
+[[bin]]
+name = "udicheck"
+path = "src/main.rs"
+
+[dependencies]
