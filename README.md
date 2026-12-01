@@ -1,5 +1,7 @@
 # udi-label-checker
 
+[![ci](https://github.com/andrew-myers-collab/udi-label-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-myers-collab/udi-label-checker/actions/workflows/ci.yml)
+
 ## Problem
 
 A medical device label shows the UDI two times: as plain text (HRI) and as a barcode payload (AIDC).
@@ -39,8 +41,54 @@ Exit codes: 0 = no errors (warnings are allowed), 1 = one or more errors, 2 = us
 
 ## Sample output
 
-Pending CI. The CI job writes `ci-out/demo-output.txt` and `ci-out/check.json` (artifact "samples").
-The real output goes here after the first green run.
+Real output of the demo from the GitHub Actions workflow (Linux job, artifact `samples`, file `ci-out/demo-output.txt`). In that run, 78 tests passed (70 unit, 8 command line) on Linux and Windows, and clippy was clean.
+
+```
+udicheck demo (options: --ref-year 2026 --allow-restricted)
+
+$ udicheck parse --aidc ']d201020000000000151728113010DEMO-LOT-1001<GS>21DEMO-SN-0001'
+agency: gs1
+  [3] 01 GTIN: (01)02000000000015
+  [19] 17 EXPIRY: (17)281130
+  [27] 10 LOT: (10)DEMO-LOT-1001
+  [43] 21 SERIAL: (21)DEMO-SN-0001
+
+$ udicheck parse --aidc '+A999DEMO10010/$$3281130DEMOLOT1001/SDEMOSN0001T'
+agency: hibcc
+  [1] + PRIMARY DI: LIC A999 PCN DEMO1001 unit of measure 0
+  [15] $$3 EXPIRY + LOT: expiry 2028-11-30, lot DEMOLOT1001
+  [36] /S SERIAL: DEMOSN0001
+
+$ udicheck parse --aidc '=/A9999DEMO10T0001=,000001=>028334&,1000000DEMOLOT00001'
+agency: iccbba
+  [0] =/ DI: A9999DEMO10T0001
+  [18] =, SERIAL: 000001
+  [26] => EXPIRY: 2028-11-29
+  [34] &,1 LOT: 000000DEMOLOT00001
+
+$ udicheck aidc '(01)02000000000015(17)281130(10)DEMO-LOT-1001(21)DEMO-SN-0001'
+]d201020000000000151728113010DEMO-LOT-1001<GS>21DEMO-SN-0001
+
+$ udicheck hri ']d201020000000000151728113010DEMO-LOT-1001<GS>21DEMO-SN-0001'
+(01)02000000000015(17)281130(10)DEMO-LOT-1001(21)DEMO-SN-0001
+
+$ udicheck check samples/labels.lbl
+DEMO-LBL-002: UDI004 error: GTIN 02000000000023 has check digit 3, expected 2
+DEMO-LBL-003: UDI005 error: AI (17) value '270230' is not a real YYMMDD date
+DEMO-LBL-004: UDI006 error: AI (10) 'DEMO-LOT-ABCDEFGH-004' has 21 characters, maximum 20 (GS1: 20, set 82)
+DEMO-LBL-005: UDI006 error: AI (10) 'DEMO-LOT#1005' has the bad character '#' (GS1: 20, set 82)
+DEMO-LBL-006: LBL001 error: printed_expiry '11/30/2028' is not a real YYYY-MM-DD date (21 CFR 801.18)
+DEMO-LBL-007: UDI008 error: 10 plain text 'DEMO-LOT-1007', payload 'DEMO-LOT-100721DEMO-SN-0007'; 21 in plain text only
+DEMO-LBL-008: LBL003 error: printed_lot is printed, but the UDI has no lot element (21 CFR 801.40(b))
+DEMO-LBL-009: UDI010 error: <FNC1> at payload position 42; only a leading <FNC1> is allowed
+DEMO-LBL-010: UDI011 warning: AI 01 is element 2 of 4, not the first
+DEMO-LBL-012: UDI012 error: 21 appears more than once
+DEMO-LBL-014: HIB001 error: check character is 'X', expected '+'
+DEMO-LBL-015: LBL002 error: printed_expiry 2028-12-31 differs from the encoded expiry 2028-11-30
+DEMO-LBL-017: ICB001 error: &,1 LOT '00000DEMOLOT00017' must be 18 characters A-Z/0-9
+DEMO-LBL-018: UDI005 error: => EXPIRY '028367' is not a real YYYJJJ date
+18 label(s), 13 error(s), 1 warning(s)
+```
 
 Text lines have the form `LABEL-ID: RULE SEVERITY: message`. The last line is
 `N label(s), E error(s), W warning(s)`.
