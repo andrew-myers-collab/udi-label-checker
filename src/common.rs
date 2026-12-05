@@ -7,6 +7,35 @@ pub struct Element {
     pub pos: usize,
 }
 
+// Every rule in README table order: (ID, severity, source).
+pub static RULES: [(&str, &str, &str); 25] = [
+    ("UDI001", "error", "FDA UDI formats v1.4"),
+    ("UDI002", "error", "GS1 GenSpecs R26.0"),
+    ("UDI003", "error", "21 CFR 830.20"),
+    ("UDI004", "error", "GS1 GenSpecs R26.0"),
+    ("UDI005", "error", "GS1 GenSpecs 7.12; FDA v1.4"),
+    ("UDI006", "error", "GS1 GenSpecs 7.11; FDA v1.4"),
+    ("UDI007", "warning", "GS1 GenSpecs R26.0"),
+    ("UDI008", "error", "21 CFR 801.40"),
+    ("UDI009", "warning", "GS1 GenSpecs R26.0"),
+    ("UDI010", "error", "GS1 GenSpecs R26.0"),
+    ("UDI011", "warning", "GS1 GenSpecs R26.0; ICCBBA ST-011"),
+    ("UDI012", "error", "GS1 GenSpecs R26.0"),
+    ("UDI013", "warning", "GS1 GenSpecs R26.0"),
+    ("HIB001", "error", "ANSI/HIBC 2.5 Appendix B"),
+    ("HIB002", "error", "ANSI/HIBC 2.6; FDA v1.4"),
+    ("HIB003", "warning", "FDA v1.4"),
+    ("ICB001", "error", "FDA v1.4; ICCBBA ST-011"),
+    ("ICB002", "error", "FDA v1.4"),
+    ("LBL001", "error", "21 CFR 801.18"),
+    ("LBL002", "error", "21 CFR 801.18"),
+    ("LBL003", "error", "21 CFR 801.40(b)"),
+    ("LBL004", "warning", "21 CFR 801.40(b)"),
+    ("LBL005", "error", "21 CFR 801.40"),
+    ("LBL006", "error", "21 CFR 801.40(a)"),
+    ("LBL007", "warning", "GS1 GSCN 21-040 (day 00); FDA v1.4"),
+];
+
 #[derive(Clone, Debug)]
 pub struct Finding {
     pub rule: &'static str,
@@ -19,10 +48,7 @@ impl Finding {
     }
 
     pub fn severity(&self) -> &'static str {
-        match self.rule {
-            "UDI007" | "UDI009" | "UDI011" | "UDI013" | "HIB003" | "LBL004" => "warning",
-            _ => "error",
-        }
+        RULES.iter().find(|r| r.0 == self.rule).map_or("error", |r| r.1)
     }
 
     pub fn is_error(&self) -> bool {
@@ -280,5 +306,41 @@ mod tests {
         assert_eq!(make_date(2028, 11, 0, true).map(|d| d.iso()), Some("2028-11".to_string()));
         assert!(make_date(2028, 11, 0, false).is_none());
         assert!(same_date(parse_iso("2028-11-30").unwrap(), make_date(2028, 11, 0, true).unwrap()));
+    }
+
+    // Every rule ID in a Finding::new call in the source is in RULES.
+    #[test]
+    fn rules_table_lists_every_finding() {
+        let src = [
+            include_str!("common.rs"),
+            include_str!("gs1.rs"),
+            include_str!("hibcc.rs"),
+            include_str!("iccbba.rs"),
+            include_str!("label.rs"),
+            include_str!("main.rs"),
+        ];
+        let pat = "Finding::new(\"";
+        let mut found = 0;
+        for text in src {
+            for (k, _) in text.match_indices(pat) {
+                let id = &text[k + pat.len()..k + pat.len() + 6];
+                assert!(RULES.iter().any(|r| r.0 == id), "{id} is not in RULES");
+                found += 1;
+            }
+        }
+        assert!(found > 40, "only {found} calls found");
+        let mut ids: Vec<&str> = RULES.iter().map(|r| r.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), RULES.len());
+    }
+
+    #[test]
+    fn rules_table_severity() {
+        let warn: Vec<&str> = RULES.iter().filter(|r| r.1 == "warning").map(|r| r.0).collect();
+        assert_eq!(warn, ["UDI007", "UDI009", "UDI011", "UDI013", "HIB003", "LBL004", "LBL007"]);
+        assert!(RULES.iter().all(|r| r.1 == "warning" || r.1 == "error"));
+        // An ID that is not in the table is an error.
+        assert_eq!(Finding { rule: "NOPE01", message: String::new() }.severity(), "error");
     }
 }
