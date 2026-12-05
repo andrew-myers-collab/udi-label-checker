@@ -1,0 +1,43 @@
+# Extra synthetic label records for udicheck (Round 1 features). All data is fake.
+# GS1 GTINs use the restricted range 0200000000xxxx; HIBCC LIC A999.
+# See tests/cli_extra.rs for the expected rule IDs.
+
+# X01: escaped parentheses in the plain-text lot; expiry 2028-11-30 (LBL007 with --expired-before 2028-12-01)
+[label DEMO-XTR-001]
+udi_hri = (01)02000000000015(17)281130(10)DEMO\(10\)LOT(21)DEMO-SN-0001
+udi_aidc = ]d201020000000000151728113010DEMO(10)LOT<GS>21DEMO-SN-0001
+printed_expiry = 2028-11-30
+printed_lot = DEMO(10)LOT
+printed_serial = DEMO-SN-0001
+
+# X02: a backslash before a character that is not "(", ")", or "\" (UDI001)
+[label DEMO-XTR-002]
+udi_hri = (01)02000000000022(10)DEMO\LOT
+udi_aidc = ]d2010200000000002210DEMOLOT
+printed_lot = DEMOLOT
+
+# X03: HIBCC check character is a space; the quotes keep it (clean)
+[label DEMO-XTR-003]
+agency = hibcc
+udi_hri = "+A999DEMO10780 "
+udi_aidc = "+A999DEMO10780 "
+
+# X04: the same data without quotes; the trim removes the space (HIB001)
+[label DEMO-XTR-004]
+agency = hibcc
+udi_hri = +A999DEMO10780
+udi_aidc = +A999DEMO10780
+
+# X05: HIBCC $$ month-only expiry 2028-11 = 2028-11-30 (LBL007 with --expired-before 2028-12-01)
+[label DEMO-XTR-005]
+agency = hibcc
+udi_hri = +A999DEMO10050/$$1128LOT5M
+udi_aidc = +A999DEMO10050/$$1128LOT5M
+printed_expiry = 2028-11-30
+printed_lot = LOT5
+
+# X06: a quoted value with an escaped double quote in the lot (clean)
+[label DEMO-XTR-006]
+udi_hri = "(01)02000000000039(10)DEMO\"LOT"
+udi_aidc = ]d2010200000000003910DEMO"LOT
+printed_lot = "DEMO\"LOT"

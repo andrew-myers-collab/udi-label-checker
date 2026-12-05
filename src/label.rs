@@ -20,6 +20,34 @@ pub struct Outcome {
     pub agency: Option<Agency>,
     pub elements: Vec<Element>,
     pub findings: Vec<Finding>,
+    // Label fields of the form used for the content rules, when it parsed.
+    pub fields: Fields,
+}
+
+// Read a value. In double quotes every character stays; "\"" and "\\" are escapes there.
+fn unquote(v: &str, ln: usize) -> Result<String, String> {
+    let body = match v.strip_prefix('"') {
+        Some(b) => b,
+        None => return Ok(v.to_string()),
+    };
+    let mut out = String::new();
+    let mut it = body.chars();
+    while let Some(c) = it.next() {
+        match c {
+            '"' if it.as_str().is_empty() => return Ok(out),
+            '"' => return Err(format!("line {ln}: text after the closing quote")),
+            '\\' => match it.next() {
+                Some(n @ ('"' | '\\')) => out.push(n),
+                Some(n) => {
+                    out.push('\\');
+                    out.push(n);
+                }
+                None => break,
+            },
+            _ => out.push(c),
+        }
+    }
+    Err(format!("line {ln}: missing closing quote"))
 }
 
 // Parse a label record file. An error here is a usage error (exit 2).
@@ -60,11 +88,11 @@ pub fn parse_file(text: &str) -> Result<Vec<Record>, String> {
         if slot.is_some() {
             return Err(format!("line {ln}: duplicate key '{key}'"));
         }
-        let value = value.trim();
-        if key == "agency" && Agency::from_name(value).is_none() {
+        let value = unquote(value.trim(), ln)?;
+        if key == "agency" && Agency::from_name(&value).is_none() {
             return Err(format!("line {ln}: agency must be gs1, hibcc, or iccbba"));
         }
-        *slot = Some(value.to_string());
+        *slot = Some(value);
     }
     Ok(recs)
 }
@@ -101,7 +129,7 @@ pub fn check_record(r: &Record, opts: &Opts) -> Outcome {
         if r.udi_hri.is_some() || r.udi_aidc.is_some() {
             findings.push(Finding::new("UDI001", "unknown issuing agency format"));
         }
-        return Outcome { id: r.id.clone(), agency: None, elements: Vec::new(), findings };
+        return Outcome { id: r.id.clone(), agency: None, elements: Vec::new(), findings, fields: Fields::default() };
     };
     let hri = r.udi_hri.as_deref().map(|s| analyze(agency, s, false, opts));
     let aidc = r.udi_aidc.as_deref().map(|s| analyze(agency, s, true, opts));
@@ -125,7 +153,18 @@ pub fn check_record(r: &Record, opts: &Opts) -> Outcome {
     if let Some(p) = primary.filter(|p| p.ok) {
         label_checks(r, &p.fields, &mut findings);
     }
-    Outcome { id: r.id.clone(), agency: Some(agency), elements, findings }
+    let fields = primary.filter(|p| p.ok).map(|p| p.fields.clone()).unwrap_or_default();
+    Outcome { id: r.id.clone(), agency: Some(agency), elements, findings, fields }
+}
+
+// LBL007: the encoded expiry is before the given date. A month-only expiry means the last day of the month.
+pub fn expiry_check(o: &mut Outcome, before: Date) {
+    if let Some(Some(e)) = o.fields.expiry {
+        let end = if e.d == 0 { Date { d: days_in_month(e.y, e.m), ..e } } else { e };
+        if (end.y, end.m, end.d) < (before.y, before.m, before.d) {
+            o.findings.push(Finding::new("LBL007", format!("encoded expiry {} is before {}", end.iso(), before.iso())));
+        }
+    }
 }
 
 fn values<'a>(els: &'a [Element], ai: &str) -> Vec<&'a str> {
@@ -280,4 +319,85 @@ mod tests {
     rule_test!(lbl004_encoded_but_not_printed, hib("+A999DEMO10010/$$7LOT1", ""), "LBL004");
     rule_test!(lbl005_printed_lot_differs, rules(&format!("udi_hri = {HRI}\nudi_aidc = {AIDC}\n{}", PRINTED.replace("DEMO-LOT-1001", "DEMO-LOT-9999"))), "LBL005");
     rule_test!(lbl006_missing_form, rules("udi_hri = =/A9999DEMO10T0001\n"), "LBL006");
+
+    // Rule IDs for one record, with the LBL007 check against the given date.
+    fn rules_before(lines: &str, before: &str) -> Vec<&'static str> {
+        let recs = parse_file(&format!("[label T]\n{lines}")).unwrap();
+        let mut o = check_record(&recs[0], &Opts { ref_year: 2026, allow_restricted: true });
+        expiry_check(&mut o, parse_iso(before).unwrap());
+        o.findings.iter().map(|f| f.rule).collect()
+    }
+
+    fn gs1_lines(hri: &str, aidc: &str) -> String {
+        format!("udi_hri = {hri}\nudi_aidc = {aidc}\n{PRINTED}")
+    }
+
+    rule_test!(lbl007_expired_before, rules_before(&gs1_lines(HRI, AIDC), "2028-12-01"), "LBL007");
+
+    #[test]
+    fn lbl007_message_and_same_day() {
+        let recs = parse_file(&format!("[label T]\n{}", gs1_lines(HRI, AIDC))).unwrap();
+        let mut o = check_record(&recs[0], &Opts { ref_year: 2026, allow_restricted: true });
+        expiry_check(&mut o, parse_iso("2028-12-01").unwrap());
+        assert_eq!(o.findings[0].message, "encoded expiry 2028-11-30 is before 2028-12-01");
+        assert_eq!(o.findings[0].severity(), "warning");
+        assert!(rules_before(&gs1_lines(HRI, AIDC), "2028-11-30").is_empty());
+    }
+
+    #[test]
+    fn lbl007_month_only_uses_month_end() {
+        let lines = gs1_lines(&HRI.replace("281130", "281100"), &AIDC.replace("281130", "281100"));
+        assert!(rules_before(&lines, "2028-11-30").is_empty());
+        assert_eq!(rules_before(&lines, "2028-12-01"), ["LBL007"]);
+        // HIBCC MMYY: February 2028 ends on day 29 (leap year).
+        let s = format!("+A999DEMO10010/$$0228LOT1{}", hibcc::mod43("+A999DEMO10010/$$0228LOT1").unwrap());
+        let hib = format!("udi_hri = {s}\nudi_aidc = {s}\nprinted_expiry = 2028-02-29\nprinted_lot = LOT1\n");
+        assert!(rules_before(&hib, "2028-02-29").is_empty());
+        assert_eq!(rules_before(&hib, "2028-03-01"), ["LBL007"]);
+    }
+
+    #[test]
+    fn lbl007_needs_an_expiry_element() {
+        assert!(rules_before(&gs1_lines("(01)02000000000015(10)DEMO-LOT-1001(21)DEMO-SN-0001", "]d2010200000000001510DEMO-LOT-1001<GS>21DEMO-SN-0001").replace("printed_expiry = 2028-11-30\n", ""), "2099-01-01").is_empty());
+    }
+
+    // A HIBCC primary whose modulo 43 check character is a space.
+    fn space_check_hibcc() -> String {
+        let data = (1000..10000).map(|n| format!("+A999DEMO{n}0")).find(|d| hibcc::mod43(d) == Some(' ')).unwrap();
+        format!("{data} ")
+    }
+
+    #[test]
+    fn quoted_keeps_space_check_character() {
+        let s = space_check_hibcc();
+        assert!(rules(&format!("udi_hri = \"{s}\"\nudi_aidc = \"{s}\"\n")).is_empty());
+    }
+
+    #[test]
+    fn unquoted_loses_space_check_character() {
+        let s = space_check_hibcc();
+        assert_eq!(rules(&format!("udi_hri = {s}\nudi_aidc = {s}\n")), ["HIB001"]);
+    }
+
+    #[test]
+    fn quoted_escapes() {
+        let recs = parse_file("[label A]\nprinted_lot = \"A\\\"B\\\\C\\D\"\n").unwrap();
+        assert_eq!(recs[0].printed_lot.as_deref(), Some(r#"A"B\C\D"#));
+        let recs = parse_file("[label A]\nprinted_lot = \"\"\nagency = \"gs1\"\n").unwrap();
+        assert_eq!((recs[0].printed_lot.as_deref(), recs[0].agency.as_deref()), (Some(""), Some("gs1")));
+    }
+
+    #[test]
+    fn quoted_errors() {
+        let e = parse_file("[label A]\nprinted_lot = \"ABC\n").unwrap_err();
+        assert_eq!(e, "line 2: missing closing quote");
+        assert!(parse_file("[label A]\nprinted_lot = \"ABC\\\"\n").unwrap_err().contains("missing closing quote"));
+        assert!(parse_file("[label A]\nprinted_lot = \"A\" B\n").unwrap_err().contains("text after the closing quote"));
+    }
+
+    #[test]
+    fn unquoted_value_unchanged() {
+        let recs = parse_file("[label A]\nprinted_lot =   A \"B\" \\C  \n").unwrap();
+        assert_eq!(recs[0].printed_lot.as_deref(), Some(r#"A "B" \C"#));
+    }
 }

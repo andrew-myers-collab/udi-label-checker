@@ -47,42 +47,79 @@ pub fn gs1_date(v: &str, ref_year: i32) -> Option<Date> {
     make_date(gs1_year((n / 10000) as i32, ref_year), n / 100 % 100, n % 100, true)
 }
 
+// One plain-text character: (byte position in the input, character, true when escaped).
+type Ch = (usize, char, bool);
+
+// Read "\(", "\)", and "\\" as literal characters. Any other backslash is UDI001.
+fn unescape(s: &str) -> Result<Vec<Ch>, Finding> {
+    let mut out = Vec::new();
+    let mut it = s.char_indices();
+    while let Some((p, c)) = it.next() {
+        if c != '\\' {
+            out.push((p, c, false));
+            continue;
+        }
+        match it.next() {
+            Some((_, n @ ('(' | ')' | '\\'))) => out.push((p, n, true)),
+            _ => return Err(Finding::new("UDI001", format!("bad escape at position {p}"))),
+        }
+    }
+    Ok(out)
+}
+
+// True when character k is the given character and is not escaped.
+fn plain_at(t: &[Ch], k: usize, c: char) -> bool {
+    t.get(k).is_some_and(|x| x.1 == c && !x.2)
+}
+
 // Parse "(01)...(17)..." text. Return the elements or one UDI001 finding.
 pub fn parse_hri(s: &str) -> Result<Vec<Element>, Finding> {
     if !s.starts_with('(') {
         return Err(Finding::new("UDI001", "GS1 plain text must start with '(' and an AI"));
     }
-    let b = s.as_bytes();
+    let t = unescape(s)?;
     let mut out = Vec::new();
     let mut i = 0;
-    while i < b.len() {
-        let Some(k) = s[i..].find(')') else {
-            return Err(Finding::new("UDI001", format!("no ')' after position {i}")));
+    while i < t.len() {
+        let close = match (i..t.len()).find(|&k| plain_at(&t, k, ')')) {
+            Some(k) => k,
+            None => return Err(Finding::new("UDI001", format!("no ')' after position {}", t[i].0))),
         };
-        let close = i + k;
-        let ai = &s[i + 1..close];
-        if ai_def(ai).is_none() {
+        let ai: String = t[i + 1..close].iter().map(|x| x.1).collect();
+        if ai_def(&ai).is_none() {
             return Err(Finding::new("UDI001", format!("unknown AI ({ai})")));
         }
-        let end = next_ai_start(b, close + 1);
-        let value = &s[close + 1..end];
+        let end = next_ai_start(&t, close + 1);
+        let value: String = t[close + 1..end].iter().map(|x| x.1).collect();
         if value.is_empty() {
             return Err(Finding::new("UDI001", format!("empty value for AI ({ai})")));
         }
-        out.push(Element { ai: ai.to_string(), value: value.to_string(), pos: i });
+        out.push(Element { ai, value, pos: t[i].0 });
         i = end;
     }
     Ok(out)
 }
 
-// Find the next "(" that opens an AI: "(" + 2 to 4 digits + ")".
-fn next_ai_start(b: &[u8], from: usize) -> usize {
-    (from..b.len())
+// Find the next "(" that opens an AI: "(" + 2 to 4 digits + ")". Escaped characters do not count.
+fn next_ai_start(t: &[Ch], from: usize) -> usize {
+    (from..t.len())
         .find(|&k| {
-            let digits = b[k + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
-            b[k] == b'(' && (2..=4).contains(&digits) && b.get(k + 1 + digits) == Some(&b')')
+            let digits = t[k + 1..].iter().take_while(|x| x.1.is_ascii_digit()).count();
+            plain_at(t, k, '(') && (2..=4).contains(&digits) && plain_at(t, k + 1 + digits, ')')
         })
-        .unwrap_or(b.len())
+        .unwrap_or(t.len())
+}
+
+// Write "(", ")", and "\" in a value as "\(", "\)", and "\\".
+fn escape_hri(v: &str) -> String {
+    let mut s = String::new();
+    for c in v.chars() {
+        if matches!(c, '(' | ')' | '\\') {
+            s.push('\\');
+        }
+        s.push(c);
+    }
+    s
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -284,11 +321,11 @@ pub fn build_aidc(els: &[Element]) -> String {
     s
 }
 
-// Build plain text: AI 01 first, then the other elements in input order.
+// Build plain text: AI 01 first, then the other elements in input order. Values are escaped.
 pub fn build_hri(els: &[Element]) -> String {
     let mut s = String::new();
     for e in els.iter().filter(|e| e.ai == "01").chain(els.iter().filter(|e| e.ai != "01")) {
-        s.push_str(&format!("({}){}", e.ai, e.value));
+        s.push_str(&format!("({}){}", e.ai, escape_hri(&e.value)));
     }
     s
 }
@@ -424,5 +461,45 @@ mod tests {
         assert_eq!(build_hri(&a.elements), "(01)02000000000015(17)281130");
         let back = build_aidc(&parse_hri("(10)LOT1(01)02000000000015(21)SN1").unwrap());
         assert_eq!(back, "]d210LOT1<GS>010200000000001521SN1");
+    }
+
+    // A lot that holds "(10)", which is not an AI when escaped.
+    const PAREN_AIDC: &str = "]d2010200000000001510A(10)B<GS>21SN1";
+    const PAREN_HRI: &str = r"(01)02000000000015(10)A\(10\)B(21)SN1";
+
+    #[test]
+    fn escape_paren_in_lot() {
+        let els = parse_hri(PAREN_HRI).unwrap();
+        let ais: Vec<&str> = els.iter().map(|e| e.ai.as_str()).collect();
+        assert_eq!(ais, ["01", "10", "21"]);
+        assert_eq!(els[1].value, "A(10)B");
+        assert_eq!(els[2].pos, 30);
+    }
+
+    #[test]
+    fn escape_backslash() {
+        let els = parse_hri(r"(01)02000000000015(10)A\\B").unwrap();
+        assert_eq!(els[1].value, r"A\B");
+    }
+
+    #[test]
+    fn escape_bad_gives_udi001() {
+        let e = parse_hri(r"(01)02000000000015(10)A\xB").unwrap_err();
+        assert_eq!((e.rule, e.message.as_str()), ("UDI001", "bad escape at position 23"));
+        let e = parse_hri(r"(01)02000000000015(10)AB\").unwrap_err();
+        assert_eq!(e.message, "bad escape at position 24");
+    }
+
+    #[test]
+    fn escape_hri_build_of_paren_lot() {
+        let a = parse_aidc(PAREN_AIDC);
+        assert!(a.ok && a.parse.is_empty(), "{:?}", a.parse);
+        assert_eq!(build_hri(&a.elements), PAREN_HRI);
+    }
+
+    #[test]
+    fn escape_round_trip_aidc_of_hri() {
+        let hri = build_hri(&parse_aidc(PAREN_AIDC).elements);
+        assert_eq!(build_aidc(&parse_hri(&hri).unwrap()), PAREN_AIDC);
     }
 }

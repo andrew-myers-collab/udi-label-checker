@@ -22,22 +22,26 @@ cargo run --quiet -- check --ref-year 2026 --allow-restricted samples/labels.lbl
 cargo run --quiet -- parse --aidc "]d201020000000000151728113010DEMO-LOT-1001<GS>21DEMO-SN-0001"
 cargo run --quiet -- aidc "(01)02000000000015(17)281130(10)DEMO-LOT-1001(21)DEMO-SN-0001"
 cargo run --quiet -- hri "]d201020000000000151728113010DEMO-LOT-1001<GS>21DEMO-SN-0001"
+cargo run --quiet -- check --ref-year 2026 --allow-restricted --expired-before 2028-12-01 samples/labels_extra.lbl
+cargo run --quiet -- rules
 cargo test
 ```
 
 Commands:
 
 ```
-udicheck check FILE [--ref-year YYYY] [--format text|json] [--allow-restricted]
+udicheck check FILE [--ref-year YYYY] [--format text|json] [--allow-restricted] [--expired-before YYYY-MM-DD]
 udicheck parse [--aidc] [--agency gs1|hibcc|iccbba] [--ref-year YYYY] [--json] STRING
 udicheck aidc HRI        (GS1 only)
 udicheck hri PAYLOAD     (GS1 only)
+udicheck rules [--json]
 udicheck demo
 ```
 
 Exit codes: 0 = no errors (warnings are allowed), 1 = one or more errors, 2 = usage error or unreadable file.
 `--ref-year` sets the reference year for the GS1 century rule. The default is the current year.
 `--allow-restricted` turns off UDI013 (the synthetic samples use a restricted GTIN range).
+`--expired-before` turns on LBL007 (see "Expiry against a date"). It is off by default.
 
 ## Sample output
 
@@ -93,6 +97,27 @@ DEMO-LBL-018: UDI005 error: => EXPIRY '028367' is not a real YYYJJJ date
 Text lines have the form `LABEL-ID: RULE SEVERITY: message`. The last line is
 `N label(s), E error(s), W warning(s)`.
 
+The demo now ends with three more commands (Round 1 features). This part is the expected output from the
+code and the tests in `tests/cli_extra.rs`; it is not yet copied from a CI run. The `rules` list is cut here.
+
+```
+$ udicheck hri ']d2010200000000001510DEMO(10)LOT<GS>21DEMO-SN-0001'
+(01)02000000000015(10)DEMO\(10\)LOT(21)DEMO-SN-0001
+
+$ udicheck check --expired-before 2028-12-01 samples/labels_extra.lbl
+DEMO-XTR-001: LBL007 warning: encoded expiry 2028-11-30 is before 2028-12-01
+DEMO-XTR-002: UDI001 error: bad escape at position 26
+DEMO-XTR-004: HIB001 error: check character is '0', expected ' '
+DEMO-XTR-005: LBL007 warning: encoded expiry 2028-11-30 is before 2028-12-01
+6 label(s), 2 error(s), 2 warning(s)
+
+$ udicheck rules
+UDI001 error FDA UDI formats v1.4
+UDI002 error GS1 GenSpecs R26.0
+...
+LBL007 warning GS1 GSCN 21-040 (day 00); FDA v1.4
+```
+
 ## Label record format
 
 A label record file (`.lbl`) is UTF-8 text. Lines that start with `#` are comments. Blank lines are ignored.
@@ -120,6 +145,36 @@ Any other start gives UDI001 "unknown issuing agency format". The tool does not 
 
 For HIBCC and ICCBBA, `udi_hri` and `udi_aidc` hold the same data string.
 Spaces between ICCBBA elements in `udi_hri` are ignored.
+
+### Quoted values
+
+An unquoted value is trimmed at both ends. A value in double quotes keeps every character inside the quotes,
+so a HIBCC check character that is a space is not lost:
+
+```
+udi_hri = "+A999DEMO10780 "
+printed_lot = "DEMO\"LOT"
+```
+
+Inside quotes, `\"` is a double quote and `\\` is one backslash. A backslash before any other character stays
+as it is, so `"(10)A\(B"` keeps the HRI escape `\(`. A value with an opening quote and no closing quote, or with
+text after the closing quote, gives exit code 2 with the line number. A quote that is not the first character
+of a value is data. Sample records: `samples/labels_extra.lbl` (DEMO-XTR-003, 004, 006).
+
+### Parentheses in GS1 plain text
+
+In GS1 `udi_hri` values and in GS1 `parse` and `aidc` input, `\(`, `\)`, and `\\` mean a literal `(`, `)`, and `\`.
+A backslash before any other character gives UDI001 `bad escape at position N` (N counts from 0).
+A `(` that is not escaped works as before: it is data unless 2 to 4 digits and `)` follow it.
+`hri` escapes these three characters in its output, so `aidc` of the `hri` output gives the original payload:
+
+```
+$ udicheck hri "]d2010200000000001510A(10)B<GS>21SN1"
+(01)02000000000015(10)A\(10\)B(21)SN1
+```
+
+The escapes are a notation of this tool for typed input, not a GS1 rule. The `text` field in `parse` and JSON
+output shows the value without escapes. Payload text (`udi_aidc`, `parse --aidc`) has no escapes.
 
 ## GS1
 
@@ -227,6 +282,22 @@ serial `000001`, expiry day 334 of 2028 (2028-11-29, a leap year), and lot `0000
 | LBL004 | warning | The UDI has a lot, serial, mfg, or expiry element, but the label prints no matching field | 21 CFR 801.40(b) |
 | LBL005 | error | Printed lot or serial differs from the encoded one | 21 CFR 801.40 |
 | LBL006 | error | The record has no `udi_hri` or no `udi_aidc` | 21 CFR 801.40(a) |
+| LBL007 | warning | Only with `check --expired-before DATE`: the encoded expiry is before DATE. A month-only expiry uses the last day of the month | GS1 GSCN 21-040 (day 00); FDA v1.4 |
+
+`udicheck rules` prints this table as `ID SEVERITY source`, one line per rule, in the same order
+(`--json` gives `{"rules":[{"id":...,"severity":...,"source":...}]}`). The list comes from one static table in
+`src/common.rs`; a unit test checks that every rule ID in the source is in it, and a CLI test checks it against
+this README table.
+
+### Expiry against a date
+
+`check --expired-before YYYY-MM-DD` adds LBL007 `encoded expiry YYYY-MM-DD is before YYYY-MM-DD` for each label
+whose encoded expiry (AI 17, HIBCC expiry, ICCBBA `=>`) is before the given date. The same day does not fire.
+A month-only expiry (GS1 day `00`, HIBCC `$$` MMYY) counts as the last day of the month. This follows the older
+GS1 rule (day `00` is "interpreted as the last day of the noted month") that GSCN 21-040 changed for regulated
+healthcare from 2025. The GSCN PDF itself was not readable here (HTTP 403); the rule text was confirmed from
+GS1 Sweden and GS1 UK notices about the change. A date that is not a real
+`YYYY-MM-DD` gives exit code 2. Without the option, LBL007 never fires, so old output does not change.
 
 Element mapping for the LBL rules: expiry = AI 17, the HIBCC date in `$$`/`$$+` forms or `/14D`, ICCBBA `=>`;
 mfg = AI 11, `/16D`, `=}`; lot = AI 10, HIBCC lot, `&,1`; serial = AI 21, HIBCC serial or `/S`, `=,`.
@@ -262,10 +333,13 @@ ISBT 128 blood bag structures (`=)`, `&)`), keyboard check characters (ISO 7064)
 
 ## Limits
 
-- HRI parentheses: a `(` in a value is read as data unless it is followed by 2 to 4 digits and `)`.
-- The `.lbl` reader trims each value. A HIBCC check character that is a space is lost at the end of a line.
+- HRI parentheses: an unescaped `(` in a value is read as data unless it is followed by 2 to 4 digits and `)`.
+  Write `\(` to make it data in all cases (see "Parentheses in GS1 plain text").
+- The `.lbl` reader trims each unquoted value. Put a value in double quotes to keep a trailing space.
 - The tool checks format only. It does not verify that a GTIN, LIC, or FIN belongs to the labeler.
-- Dates are checked for being real calendar dates. The tool does not check whether a device is expired.
+- The tool checks an expiry against a date only with `--expired-before`. It does not use today's date.
+- GS1 GSCN 21-040 says that day `00` in AI 17 is not valid for regulated healthcare products from
+  1 January 2025. The tool accepts day `00` as month only and does not flag it.
 
 ## No compliance claim
 
@@ -279,6 +353,7 @@ your own quality system.
 - FDA "UDI Formats by FDA-Accredited Issuing Agency", Version 1.4, September 1, 2025: HIBCC and ICCBBA tables.
 - ANSI/HIBC 2.6-2016; modulo 43 table and example from HIBCC "Mod-43 Check Character" (ANSI/HIBC 2.5-2015 Appendix B).
 - ICCBBA ST-011 "Coding and Labeling of Medical Devices Using ISBT 128", Version 1.9.0, April 2024 (not read in full).
+- GS1 GSCN 21-040 "Healthcare expiration date" (gs1.org/docs/barcodes/GSCN_21-040_HealthcareExpDate.pdf): day `00` history.
 - 21 CFR 801.18, 801.40, 830.20 (eCFR as of 2026-11-25). FDA "Form and Content of the UDI", July 2021.
 - ISO/IEC 16022 and ISO/IEC 15459: edition not verified.
 

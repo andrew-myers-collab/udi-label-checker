@@ -10,13 +10,15 @@ use common::*;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage:
-  udicheck check FILE [--ref-year YYYY] [--format text|json] [--allow-restricted]
+  udicheck check FILE [--ref-year YYYY] [--format text|json] [--allow-restricted] [--expired-before YYYY-MM-DD]
   udicheck parse [--aidc] [--agency gs1|hibcc|iccbba] [--ref-year YYYY] [--json] STRING
   udicheck aidc HRI
   udicheck hri PAYLOAD
+  udicheck rules [--json]
   udicheck demo";
 
 const SAMPLES: &str = include_str!("../samples/labels.lbl");
+const SAMPLES_EXTRA: &str = include_str!("../samples/labels_extra.lbl");
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,6 +44,7 @@ fn run(args: &[String]) -> Result<(String, u8), String> {
         "parse" => cmd_parse(rest),
         "aidc" => cmd_aidc(rest),
         "hri" => cmd_hri(rest),
+        "rules" => cmd_rules(rest),
         "demo" if rest.is_empty() => Ok((demo(), 0)),
         _ => Err(format!("unknown command or arguments: {}", args.join(" "))),
     }
@@ -98,7 +101,7 @@ fn current_year() -> i32 {
 }
 
 fn cmd_check(rest: &[String]) -> Result<(String, u8), String> {
-    let (opts, pos) = split_args(rest, &["--ref-year", "--format"], &["--allow-restricted"])?;
+    let (opts, pos) = split_args(rest, &["--ref-year", "--format", "--expired-before"], &["--allow-restricted"])?;
     let [file] = pos[..] else {
         return Err("check needs exactly one FILE".to_string());
     };
@@ -108,13 +111,26 @@ fn cmd_check(rest: &[String]) -> Result<(String, u8), String> {
         Some("json") => true,
         Some(f) => return Err(format!("bad --format '{f}'")),
     };
+    let before = opt(&opts, "--expired-before")
+        .map(|s| parse_iso(s).ok_or_else(|| format!("bad --expired-before '{s}' (use YYYY-MM-DD)")))
+        .transpose()?;
     let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?;
     let recs = label::parse_file(&text).map_err(|e| format!("{file}: {e}"))?;
-    Ok(report(&recs, &o, json))
+    Ok(report(&recs, &o, json, before))
 }
 
-fn report(recs: &[label::Record], o: &Opts, json: bool) -> (String, u8) {
-    let outs: Vec<label::Outcome> = recs.iter().map(|r| label::check_record(r, o)).collect();
+// `before` turns on LBL007 (encoded expiry before that date).
+fn report(recs: &[label::Record], o: &Opts, json: bool, before: Option<Date>) -> (String, u8) {
+    let outs: Vec<label::Outcome> = recs
+        .iter()
+        .map(|r| {
+            let mut x = label::check_record(r, o);
+            if let Some(d) = before {
+                label::expiry_check(&mut x, d);
+            }
+            x
+        })
+        .collect();
     let total = outs.iter().map(|x| x.findings.len()).sum::<usize>();
     let errors = outs.iter().flat_map(|x| &x.findings).filter(|f| f.is_error()).count();
     let warnings = total - errors;
@@ -232,6 +248,23 @@ fn cmd_hri(rest: &[String]) -> Result<(String, u8), String> {
     Ok((out, code))
 }
 
+// List every rule as "ID SEVERITY source", in README table order.
+fn cmd_rules(rest: &[String]) -> Result<(String, u8), String> {
+    let (opts, pos) = split_args(rest, &[], &["--json"])?;
+    if !pos.is_empty() {
+        return Err("rules takes no arguments".to_string());
+    }
+    if opt(&opts, "--json").is_some() {
+        let items: Vec<String> = RULES
+            .iter()
+            .map(|(id, sev, src)| format!("{{\"id\":{},\"severity\":{},\"source\":{}}}", json_str(id), json_str(sev), json_str(src)))
+            .collect();
+        return Ok((format!("{{\"rules\":[{}]}}\n", items.join(",")), 0));
+    }
+    let lines: Vec<String> = RULES.iter().map(|(id, sev, src)| format!("{id} {sev} {src}\n")).collect();
+    Ok((lines.concat(), 0))
+}
+
 // Run each command on built-in samples. Always exit 0.
 fn demo() -> String {
     let o = Opts { ref_year: 2026, allow_restricted: true };
@@ -256,7 +289,24 @@ fn demo() -> String {
     }
     s.push_str("\n$ udicheck check samples/labels.lbl\n");
     match label::parse_file(SAMPLES) {
-        Ok(recs) => s.push_str(&report(&recs, &o, false).0),
+        Ok(recs) => s.push_str(&report(&recs, &o, false, None).0),
+        Err(e) => s.push_str(&format!("error: {e}\n")),
+    }
+    // Round 1 additions: escaped HRI, quoted values and LBL007, rule list.
+    let paren = "]d2010200000000001510DEMO(10)LOT<GS>21DEMO-SN-0001";
+    s.push_str(&format!("\n$ udicheck hri '{paren}'\n"));
+    match run(&["hri".to_string(), paren.to_string()]) {
+        Ok((out, _)) => s.push_str(&out),
+        Err(e) => s.push_str(&format!("error: {e}\n")),
+    }
+    s.push_str("\n$ udicheck check --expired-before 2028-12-01 samples/labels_extra.lbl\n");
+    match label::parse_file(SAMPLES_EXTRA) {
+        Ok(recs) => s.push_str(&report(&recs, &o, false, parse_iso("2028-12-01")).0),
+        Err(e) => s.push_str(&format!("error: {e}\n")),
+    }
+    s.push_str("\n$ udicheck rules\n");
+    match cmd_rules(&[]) {
+        Ok((out, _)) => s.push_str(&out),
         Err(e) => s.push_str(&format!("error: {e}\n")),
     }
     s
